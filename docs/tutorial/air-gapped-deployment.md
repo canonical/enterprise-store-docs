@@ -414,6 +414,79 @@ Now our air-gapped Enterprise Store is set up with multiple snaps available for 
 Charm deployments will need to transfer the tarballs into one of the units before pushing the snap. 
 ```
 
+## Sideloading a brand store
+
+Brand stores can be sideloaded into the Enterprise Store when it is offline. The store bundle needs to be exported from an online environment first, and then transferred to the Enterprise Store machine. This step requires an existing brand store (a Dedicated Snap Store) and its device-view store ID.
+
+On your **host machine**, install the `store-admin` snap:
+
+```{terminal}
+:user: user
+:host: host
+:copy:
+
+sudo snap install store-admin
+```
+
+From your **host machine**, export the brand store bundle:
+
+```{terminal}
+:user: user
+:host: host
+:copy:
+
+store-admin export store <store-id>
+```
+
+```{note}
+You may be prompted to open a browser and verify your Ubuntu One account using an account with the *Admin* role for the brand store.
+```
+
+This will download a tarball of the store and its assertions, along with all the snaps pushed to the brand store and their respective assertions. The tarball is saved to `~/snap/store-admin/common/export/store-export-<store-id>-*.tar.gz`.
+
+See {doc}`how to synchronise with a dedicated store </how-to/synchronise-with-a-dedicated-store>` for more information on the available `--arch`, `--channel` and `--key` export options.
+
+Transfer the store tarball to the **test-offline-store**:
+
+```{terminal}
+:user: user
+:host: host
+:copy:
+
+sudo lxc file push ~/snap/store-admin/common/export/store-export-<store-id>-*.tar.gz test-offline-store/root/
+```
+
+On the **test-offline-store**, push the store tarball to the Enterprise Store:
+
+```{terminal}
+:user: root
+:host: test-offline-store
+:copy:
+
+enterprise-store push-store /root/store-export-<store-id>-*.tar.gz
+```
+
+Check that the store has been successfully pushed to the Enterprise Store:
+
+```{terminal}
+:user: root
+:host: test-offline-store
+:copy:
+
+enterprise-store list-pushed-snaps
+
+Name        Stores
+core24      ubuntu
+helix       ubuntu
+custom-snap <store-name>
+```
+
+Now our air-gapped Enterprise Store is set up with snaps available from a specified brand store for connected devices to obtain.
+
+```{note}
+Charm deployments will need to transfer the tarballs into one of the units before pushing the store.
+```
+
 ## Offline device configuration
 
 To properly test an air-gapped Enterprise Store, we need a device that also can't connect to any online services. In this section, we'll make some adjustments to the test-device to properly validate our air-gapped store.
