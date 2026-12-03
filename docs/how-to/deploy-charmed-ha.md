@@ -36,9 +36,15 @@ juju integrate enterprise-store:haproxy-route haproxy:haproxy-route
 ```
 
 The registration bundle's domain must be HAProxy's public hostname, and its edge
-certificate must cover that hostname. Do not set `certificate` or `private_key`
-on the Enterprise Store charm while this integration exists, or the unit will become
-blocked because HAProxy owns the TLS termination.
+certificate must cover that hostname. If either `certificate` or `private_key`
+is set while the charm is integrated through `haproxy-route`, the unit becomes
+blocked until both charm config options are reset to their default `null`
+values. After the reset, the charm clears the snap's TLS settings so it serves
+plain HTTP behind HAProxy:
+
+```bash
+juju config enterprise-store --reset certificate --reset private_key
+```
 
 ## Scale out
 

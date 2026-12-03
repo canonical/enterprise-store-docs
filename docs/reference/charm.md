@@ -13,6 +13,7 @@ description: Configuration options, integrations, actions, resources, and status
 | `certificate` | string | `null` | PEM-encoded TLS certificate, or `selfsigned` when `private_key` has the same value. |
 | `private_key` | string | `null` | Unencrypted PEM-encoded TLS private key, or `selfsigned` when `certificate` has the same value. |
 | `offline` | boolean | `false` | Installs from the `store-bundle` resource and enables offline mode. |
+| `storage-backend` | string | `filesystem` | Blob-storage backend in offline mode: `filesystem` or `s3`. Ignored when `offline` is `false`. |
 
 ## Integrations
 
@@ -20,7 +21,8 @@ description: Configuration options, integrations, actions, resources, and status
 |---|---|---|---|
 | `database` | `postgresql_client` | Required | Requests the `superuser` role and a database named `enterprise-store`. |
 | `haproxy-route` | `haproxy-route` | Optional | Places the store behind HAProxy, which terminates TLS and routes to port 80. |
-| `s3-credentials` | `s3` | Optional; required in offline mode | Supplies S3-compatible blob-storage configuration. |
+| `shared-filesystem` | `mount_info` | Required when offline with `storage-backend=filesystem` | Requests a writable shared filesystem mount from filesystem-client at `/var/snap/enterprise-store/common/snapstorage-local`. |
+| `s3-credentials` | `s3` | Required when offline with `storage-backend=s3` | Supplies S3-compatible blob-storage configuration. |
 | `rollingops-peers` | `rollingops-peers` | Internal peer relation | Coordinates rolling configuration, certificate, and snap changes across units. |
 
 ## Actions
@@ -48,7 +50,10 @@ description: Configuration options, integrations, actions, resources, and status
 | Maintenance | `Configuring haproxy-route relation` | The charm is publishing its HAProxy route requirements. |
 | Blocked | `Missing database relation` | No usable database connection is available. |
 | Blocked | `The unit is not registered, please supply a registration_bundle` | Registration configuration is missing. |
-| Blocked | `The s3-credentials relation is not established` | Offline mode requires the S3 integration. |
+| Blocked | `The shared-filesystem relation is not established` | Offline mode with the filesystem backend requires the shared-filesystem integration. |
+| Waiting | `Waiting for shared filesystem to be mounted` | The filesystem integration exists, but its mount is not confirmed or has been lost. |
+| Blocked | `The s3-credentials relation is not established` | Offline mode with the S3 backend requires the S3 integration. |
+| Blocked | `Invalid storage-backend: <value>, must be 'filesystem' or 's3'` | The selected offline storage backend is unsupported. |
 | Blocked | `The store.assert has not been applied, check store-bundle resource` | The initial offline resource did not supply an applicable store assertion. |
 | Blocked | `The store-bundle resource is missing or corrupted` | The offline resource cannot be fetched. |
 | Blocked | `Failed to install the enterprise-store from the resource` | Installation from the offline resource failed. |

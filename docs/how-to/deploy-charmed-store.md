@@ -13,7 +13,7 @@ for high availability. The charm is available from
 | **How-to guide** | Get stuff done |
 |---|---|
 | [Deploy in proxy mode](deploy-charmed-proxy.md) | Deploy the default online proxy configuration |
-| [Deploy in offline mode](deploy-charmed-offline.md) | Deploy with an offline bundle and S3 storage |
+| [Deploy in offline mode](deploy-charmed-offline.md) | Deploy with an offline bundle and shared filesystem or S3 storage |
 | [Deploy for high availability](deploy-charmed-ha.md) | Run multiple units behind HAProxy |
 
 For a guided first deployment, follow {doc}`Get started with a charmed
