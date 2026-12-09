@@ -5,55 +5,51 @@ description: Deploy the Enterprise Store charm in its default online proxy mode 
 
 # Deploy a charmed store in proxy mode
 
-Proxy mode is the charm's default mode. The unit must be able to reach the Snap
-Store to install the Enterprise Store snap and proxy device requests. For a
-deployment without internet access, see {doc}`Deploy a charmed store in offline
-mode <deploy-charmed-offline>`.
+Deploy an Enterprise Store that proxies requests to the global Snap Store.
 
 ## Prerequisites
 
-You need Juju 3.x and a controller on a machine cloud, such as LXD. See the
-[Juju documentation](https://documentation.ubuntu.com/juju/3.6/howto/manage-controllers/)
-for controller setup. For a guided local deployment, follow
-{doc}`Get started with a charmed Enterprise Store
-</tutorial/charmed-deployment>`.
+- Juju 3.x with a controller and model on a machine cloud.
+- For an HTTPS store URL: a PEM certificate and private key for
+  the store's hostname.
 
-Register the store with `store-admin` against the domain that devices will use:
+## Deploy
+
+Register the store using the URL that devices will use, including the intended
+HTTP or HTTPS scheme:
 
 ```bash
-store-admin register https://store.example.com --output-file registration_bundle.b64
+store-admin register http://store.example.com --output-file registration_bundle.b64
 ```
 
-Supply the generated `registration_bundle.b64` to the charm. See
-{doc}`Registration <register>` for registration concepts.
+:::::{tab-set}
 
-### PostgreSQL
+::::{tab-item} CLI
 
-The charm requires a PostgreSQL database over the `postgresql_client`
-interface. See the [PostgreSQL charm](https://charmhub.io/postgresql).
-The Enterprise Store currently supports only PostgreSQL v14 (PostgreSQL charm
-channels `14/*`).
-
-## Deploy with the Juju CLI
-
-These examples use the Enterprise Store charm's `latest/edge` channel.
-Deploy and configure it as follows:
+Deploy PostgreSQL and Enterprise Store, then integrate them:
 
 ```bash
 juju deploy postgresql --channel 14/stable
-juju deploy enterprise-store --channel edge
+juju deploy enterprise-store --channel latest/stable \
+    --config registration_bundle="$(cat registration_bundle.b64)"
 juju integrate postgresql:database enterprise-store:database
-juju config enterprise-store \
-    registration_bundle="$(cat registration_bundle.b64)"
 ```
 
-Run `juju status --watch 5s` until the Enterprise Store unit is active, then use
-{doc}`Configure a device to use the Enterprise Store <devices>`.
+If you registered an HTTPS URL, configure
+the certificate and private key using your local PEM files:
 
-## Deploy with a Juju bundle
+```bash
+juju config enterprise-store \
+    certificate="$(cat certificate.pem)" \
+    private_key="$(cat private-key.pem)"
+```
 
-Save the following as `bundle.yaml`, with `registration_bundle.b64` in the same
-directory, and deploy it with `juju deploy ./bundle.yaml`:
+::::
+
+::::{tab-item} Bundle
+
+Save the following as `proxy-bundle.yaml` in the same directory as
+`registration_bundle.b64`:
 
 ```yaml
 applications:
@@ -63,15 +59,107 @@ applications:
     num_units: 1
   enterprise-store:
     charm: enterprise-store
-    channel: edge
+    channel: latest/stable
     num_units: 1
     options:
       registration_bundle: include-file://registration_bundle.b64
+      # If registered domain is HTTPS:
+      # certificate: include-file://certificate.pem
+      # private_key: include-file://private-key.pem
 
 relations:
 - - postgresql:database
   - enterprise-store:database
 ```
 
-See the {doc}`charm reference </reference/charm>` for configuration and
-integration details.
+Deploy the bundle:
+
+```bash
+juju deploy ./proxy-bundle.yaml
+```
+
+::::
+
+::::{tab-item} Terraform
+
+With Terraform installed, save the following as `main.tf` in the same directory
+as `registration_bundle.b64`. The provider uses the current Juju controller.
+
+```hcl
+terraform {
+  required_providers {
+    juju = {
+      source  = "juju/juju"
+      version = "~> 2.2.1"
+    }
+  }
+}
+
+provider "juju" {}
+
+variable "model_uuid" {
+  type = string
+}
+
+resource "juju_application" "postgresql" {
+  name       = "postgresql"
+  model_uuid = var.model_uuid
+
+  charm {
+    name    = "postgresql"
+    channel = "14/stable"
+  }
+
+  units = 1
+}
+
+resource "juju_application" "enterprise_store" {
+  name       = "enterprise-store"
+  model_uuid = var.model_uuid
+
+  charm {
+    name    = "enterprise-store"
+    channel = "latest/stable"
+  }
+
+  units = 1
+  config = {
+    registration_bundle = file("${path.module}/registration_bundle.b64")
+    # If registered domain is HTTPS:
+    # certificate = file("${path.module}/certificate.pem")
+    # private_key = file("${path.module}/private-key.pem")
+  }
+}
+
+resource "juju_integration" "database" {
+  model_uuid = var.model_uuid
+
+  application {
+    name     = juju_application.postgresql.name
+    endpoint = "database"
+  }
+
+  application {
+    name     = juju_application.enterprise_store.name
+    endpoint = "database"
+  }
+}
+```
+
+Run the following commands, replacing `<model-uuid>` with the UUID shown by
+`juju show-model`:
+
+```bash
+terraform init
+terraform apply -var="model_uuid=<model-uuid>"
+```
+
+::::
+
+:::::
+
+Wait for the Enterprise Store unit to report `active`:
+
+```bash
+juju status --watch 5s
+```
