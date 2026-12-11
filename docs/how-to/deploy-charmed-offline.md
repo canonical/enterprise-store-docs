@@ -1,146 +1,303 @@
 ---
 title: Deploy a charmed store in offline mode
-description: Deploy the Enterprise Store charm in offline mode with an installation bundle and S3-compatible storage.
+description: Deploy an offline Enterprise Store with Juju to serve snaps in an air-gapped environment.
 ---
 
 # Deploy a charmed store in offline mode
 
-In offline mode, the charm installs the Enterprise Store from an attached
-`store-bundle` resource rather than the Snap Store. Set `offline: true` and
-integrate the charm with an S3-compatible storage provider. The unit remains
-blocked until the `s3-credentials` integration is established.
+Deploy an offline Enterprise Store with Juju to serve snaps to devices in an air-gapped environment.
 
 ## Prerequisites
 
-You need Juju 3.x, a controller on a machine cloud, and PostgreSQL with
-`btree_gist` enabled:
+- Juju 3.x with a controller and model on a machine cloud.
+- An internet-connected machine with the Juju and `store-admin` snaps installed, and a
+  way to transfer files into the air-gapped environment.
+- For an HTTPS store URL: a PEM certificate and private key for
+  the store's hostname, available in the air-gapped environment.
+
+## Deploy
+
+:::{note}
+PostgreSQL requires TLS in offline mode. The examples use the
+`self-signed-certificates` charm to provide PostgreSQL with certificates.
+:::
+
+On the connected machine, download the charms used by both storage options:
 
 ```bash
-juju deploy postgresql --channel 14/stable
-juju config postgresql plugin_btree_gist_enable=true
+juju download enterprise-store --channel latest/stable --base ubuntu@24.04 --filepath ./enterprise-store.charm
+juju download postgresql --channel 14/stable --filepath ./postgresql.charm
+juju download self-signed-certificates --channel 1/stable --filepath ./self-signed-certificates.charm
 ```
 
-## Prepare the offline store bundle
-
-On an internet-connected machine, use `store-admin` to register the store and
-produce `offline-snap-store.tar.gz`:
+For the shared filesystem examples, download the NFS and filesystem charms:
 
 ```bash
-store-admin register --offline https://offline.example.com
+juju download filesystem-client --channel latest/beta --base ubuntu@24.04 --filepath ./filesystem-client.charm
+juju download nfs-server-proxy --channel latest/stable --filepath ./nfs-server-proxy.charm
 ```
 
-The archive contains an `offline-snap-store/` directory with the `snapd`,
-`core22`, and `enterprise-store` snaps and matching assertions. It also contains
-`proxy.assert` and `registration_bundle.b64`. For more information about
-registration and post-deployment operations such as `push-snap`, see
-{doc}`Offline store (air-gapped mode) <airgap>`.
-
-## Attach the store-bundle resource
-
-Attach the archive at deployment time, as shown below, or attach it to an
-existing application:
+For S3 storage, download the S3 integrator charm:
 
 ```bash
-juju attach-resource enterprise-store \
-    store-bundle=./offline-snap-store.tar.gz
+juju download s3-integrator --channel 2/stable --filepath ./s3-integrator.charm
 ```
 
-The charm installs all three snaps together. On first bootstrap only, it writes
-`proxy.assert` to
-`/var/snap/enterprise-store/common/nginx/airgap/store.assert`. Attaching a
-bundle later does not reapply the store assertion.
-
-## Configure the registration bundle
-
-Extract the registration bundle and provide its contents as charm
-configuration:
+Download any additional resources required by your selected charm revisions.
+Register the store using the URL that devices will use, including the intended
+HTTP or HTTPS scheme. This creates `offline-snap-store.tar.gz`:
 
 ```bash
-tar xzf offline-snap-store.tar.gz \
-    offline-snap-store/registration_bundle.b64
-juju config enterprise-store \
-    registration_bundle="$(cat offline-snap-store/registration_bundle.b64)"
+store-admin register --offline http://offline.example.com
 ```
 
-## Configure S3 storage
-
-Deploy `s3-integrator`, then provide its credentials through a Juju secret.
-Replace each placeholder with the value for your S3 service:
+Transfer the downloaded charms, any additional resources, and
+`offline-snap-store.tar.gz` to a directory on the machine from which you will
+run Juju in the air-gapped environment. From that directory, extract the
+registration bundle:
 
 ```bash
-juju deploy s3-integrator --channel 2/stable
-juju add-secret s3-creds \
-    access-key="<access-key>" secret-key="<secret-key>"
-juju grant-secret s3-creds s3-integrator
-juju config s3-integrator \
-    credentials=secret:<secret-id> \
-    endpoint=<s3-endpoint> \
-    bucket=<bucket-name>
+tar xzf offline-snap-store.tar.gz --strip-components=1 offline-snap-store/registration_bundle.b64
 ```
 
-The integration maps S3 data to the snap configuration as follows and sets
-`proxy.storage.backend` to `s3`:
+Choose a storage backend and deployment method. Run the commands from the same
+directory as the local charm files and offline bundle.
 
-| `s3-integrator` field | Enterprise Store snap configuration |
-|---|---|
-| `access-key` | `proxy.storage.s3.access-key-id` |
-| `secret-key` | `proxy.storage.s3.secret-access-key` |
-| `bucket` | `proxy.storage.s3.unscanned-container-name` |
-| `bucket` | `proxy.storage.s3.scanned-container-name` |
-| `endpoint` | `proxy.storage.s3.server-url` |
-| `region` | `proxy.storage.s3.region` |
-| `s3-uri-style` | `proxy.storage.s3.use-path-style` |
+:::::::::{tab-set}
 
-## Deploy with the Juju CLI
+::::::::{tab-item} Shared filesystem
 
-```
-juju deploy enterprise-store --channel edge \
+:::{note}
+The examples use NFS. You can use another shared filesystem supported by
+`filesystem-client` with a proxy charm that provides the `filesystem_info`
+interface. Integrate the proxy's `filesystem` endpoint with
+`filesystem-client:filesystem`.
+
+For examples of configuring NFS and CephFS proxies, see [How to deploy a shared
+filesystem](https://ubuntu.com/hpc/docs/latest/howto/deploy/deploy-shared-filesystem/#how-to-deploy-a-shared-filesystem)
+in the Charmed HPC documentation.
+:::
+
+::::::{tab-set}
+
+:::::{tab-item} CLI
+
+Replace the NFS hostname, export path, and port with your server's values.
+The constraint deploys the store on a virtual machine; omit it if your machine
+cloud does not require it for filesystem mounts.
+
+```bash
+juju deploy ./postgresql.charm postgresql
+juju deploy ./self-signed-certificates.charm self-signed-certificates
+juju deploy ./enterprise-store.charm enterprise-store \
     --config offline=true \
+    --config storage-backend=filesystem \
+    --config registration_bundle="$(cat registration_bundle.b64)" \
+    --constraints "virt-type=virtual-machine" \
     --resource store-bundle=./offline-snap-store.tar.gz
-juju deploy s3-integrator --channel 2/stable
+juju deploy ./nfs-server-proxy.charm nfs-server-proxy \
+    --config hostname="<nfs-host>" \
+    --config path="<exported-path>" \
+    --config port=2049
+juju deploy ./filesystem-client.charm filesystem-client
+juju integrate postgresql:certificates self-signed-certificates:certificates
 juju integrate postgresql:database enterprise-store:database
-juju integrate s3-integrator enterprise-store:s3-credentials
-juju config enterprise-store \
-    registration_bundle="$(cat offline-snap-store/registration_bundle.b64)"
+juju integrate nfs-server-proxy:filesystem filesystem-client:filesystem
+juju integrate enterprise-store:shared-filesystem filesystem-client:mount
 ```
 
-Configure the S3 credentials and endpoint as described above, then wait for
-`juju status` to report the Enterprise Store unit as active.
+If you registered an HTTPS URL, configure
+the certificate and private key using your local PEM files:
 
-## Deploy with a Juju bundle
+```bash
+juju config enterprise-store \
+    certificate="$(cat certificate.pem)" \
+    private_key="$(cat private-key.pem)"
+```
+
+:::::
+
+:::::{tab-item} Bundle
+
+Save the following as `offline-filesystem-bundle.yaml` in the same directory as
+the charm files and `registration_bundle.b64`. Replace the NFS hostname, export
+path, and port with your server's values. The constraint deploys the store on a
+virtual machine; omit it if your machine cloud does not require it for
+filesystem mounts.
 
 ```yaml
 applications:
   postgresql:
-    charm: postgresql
-    channel: 14/stable
+    charm: ./postgresql.charm
+    num_units: 1
+  self-signed-certificates:
+    charm: ./self-signed-certificates.charm
+    num_units: 1
+  nfs-server-proxy:
+    charm: ./nfs-server-proxy.charm
     num_units: 1
     options:
-      plugin_btree_gist_enable: true
-  s3-integrator:
-    charm: s3-integrator
-    channel: 2/stable
-    num_units: 1
+      hostname: <nfs-host>
+      path: <exported-path>
+      port: 2049
+  filesystem-client:
+    charm: ./filesystem-client.charm
+    num_units: 0
   enterprise-store:
-    charm: enterprise-store
-    channel: edge
+    charm: ./enterprise-store.charm
     num_units: 1
+    constraints: "virt-type=virtual-machine"
     options:
       offline: true
-      registration_bundle: <registration_bundle.b64>
+      storage-backend: filesystem
+      registration_bundle: include-file://registration_bundle.b64
+      # If registered domain is HTTPS:
+      # certificate: include-file://certificate.pem
+      # private_key: include-file://private-key.pem
     resources:
       store-bundle: ./offline-snap-store.tar.gz
 
 relations:
+- - postgresql:certificates
+  - self-signed-certificates:certificates
 - - postgresql:database
   - enterprise-store:database
-- - s3-integrator
+- - nfs-server-proxy:filesystem
+  - filesystem-client:filesystem
+- - enterprise-store:shared-filesystem
+  - filesystem-client:mount
+```
+
+Deploy the bundle:
+
+```bash
+juju deploy ./offline-filesystem-bundle.yaml
+```
+
+:::::
+
+::::::
+
+::::::::
+
+::::::::{tab-item} S3
+
+::::::{tab-set}
+
+:::::{tab-item} CLI
+
+Deploy and integrate the applications:
+
+```bash
+juju deploy ./postgresql.charm postgresql
+juju deploy ./self-signed-certificates.charm self-signed-certificates
+juju deploy ./enterprise-store.charm enterprise-store \
+    --config offline=true \
+    --config storage-backend=s3 \
+    --config registration_bundle="$(cat registration_bundle.b64)" \
+    --resource store-bundle=./offline-snap-store.tar.gz
+juju deploy ./s3-integrator.charm s3-integrator
+juju integrate postgresql:certificates self-signed-certificates:certificates
+juju integrate postgresql:database enterprise-store:database
+juju integrate s3-integrator:s3-credentials enterprise-store:s3-credentials
+```
+
+Create and grant a secret with your S3 credentials:
+
+```bash
+juju add-secret s3-creds \
+    access-key="<access-key>" secret-key="<secret-key>"
+juju grant-secret s3-creds s3-integrator
+```
+
+Configure the S3 integrator with the complete secret URI returned by
+`juju add-secret`, your endpoint, and your bucket:
+
+```bash
+juju config s3-integrator \
+    credentials="<secret-uri>" \
+    endpoint="<s3-endpoint>" \
+    bucket="<bucket-name>"
+```
+
+If you registered an HTTPS URL and Enterprise Store terminates TLS, configure
+the certificate and private key using your local PEM files:
+
+```bash
+juju config enterprise-store \
+    certificate="$(cat certificate.pem)" \
+    private_key="$(cat private-key.pem)"
+```
+
+:::::
+
+:::::{tab-item} Bundle
+
+Save the following as `offline-s3-bundle.yaml` in the same directory as the
+charm files and `registration_bundle.b64`:
+
+```yaml
+applications:
+  postgresql:
+    charm: ./postgresql.charm
+    num_units: 1
+  self-signed-certificates:
+    charm: ./self-signed-certificates.charm
+    num_units: 1
+  s3-integrator:
+    charm: ./s3-integrator.charm
+    num_units: 1
+  enterprise-store:
+    charm: ./enterprise-store.charm
+    num_units: 1
+    options:
+      offline: true
+      storage-backend: s3
+      registration_bundle: include-file://registration_bundle.b64
+      # If registered domain is HTTPS:
+      # certificate: include-file://certificate.pem
+      # private_key: include-file://private-key.pem
+    resources:
+      store-bundle: ./offline-snap-store.tar.gz
+
+relations:
+- - postgresql:certificates
+  - self-signed-certificates:certificates
+- - postgresql:database
+  - enterprise-store:database
+- - s3-integrator:s3-credentials
   - enterprise-store:s3-credentials
 ```
 
-After deploying the bundle, configure the `s3-integrator` credentials and
-endpoint.
+Deploy the bundle, then create and grant a secret with your S3 credentials:
 
-For a multi-unit deployment, continue with {doc}`Deploy a highly available
-charmed store <deploy-charmed-ha>`. See the {doc}`charm reference
-</reference/charm>` for resource and integration details.
+```bash
+juju deploy ./offline-s3-bundle.yaml
+juju add-secret s3-creds \
+    access-key="<access-key>" secret-key="<secret-key>"
+juju grant-secret s3-creds s3-integrator
+```
+
+Configure the S3 integrator with the complete secret URI returned by
+`juju add-secret`, your endpoint, and your bucket:
+
+```bash
+juju config s3-integrator \
+    credentials="<secret-uri>" \
+    endpoint="<s3-endpoint>" \
+    bucket="<bucket-name>"
+```
+
+:::::
+
+::::::
+
+::::::::
+
+:::::::::
+
+Wait for the Enterprise Store unit to report `active`:
+
+```bash
+juju status --watch 5s
+```
